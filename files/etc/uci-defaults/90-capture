@@ -1,12 +1,12 @@
 #!/bin/sh
 # R1C capture appliance: first-boot defaults
-# 管理网段 192.168.1.0/24, 无 WiFi AP, 不开 WAN 拨号
+# 管理网段 192.168.77.0/24, 无 WiFi AP, 不开 WAN 拨号
 
 uci -q set system.@system[0].hostname='cap-r1c'
 uci -q set system.@system[0].description='802.11 capture node'
 uci -q commit system
 
-uci -q set network.lan.ipaddr='192.168.1.1'
+uci -q set network.lan.ipaddr='192.168.77.1'
 uci -q set network.lan.netmask='255.255.255.0'
 uci -q commit network
 

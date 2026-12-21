@@ -64,8 +64,20 @@ set_chan() {
 	[ -d "/sys/class/net/$name" ] || die "$name not found, run: capctl init"
 	if [ "$band" = "2g" ]; then
 		[ -z "$width" ] && width="HT20"
+		case "$width" in
+		20) width="HT20" ;;
+		40|40+) width="HT40+" ;;
+		40-) ;;
+		esac
 	else
-		[ -z "$width" ] && width="80"
+		[ -z "$width" ] && width="80MHz"
+		case "$width" in
+		20) width="HT20" ;;
+		40|40+) width="HT40+" ;;
+		40-) ;;
+		80) width="80MHz" ;;
+		160) width="160MHz" ;;
+		esac
 	fi
 	iw dev "$name" set channel "$ch" "$width"
 }
