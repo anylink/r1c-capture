@@ -15,19 +15,29 @@ mon_name() {
 	esac
 }
 
+band_of_phy() {
+	iw phy "$1" info 2>/dev/null | awk '
+		/\* [0-9]/ {
+			f = $2; sub(/\.[0-9]+$/, "", f); f += 0;
+			if (f >= 2400 && f < 2500) b24 = 1;
+			if (f >= 4900 && f < 6000) b5 = 1;
+		}
+		END {
+			if (b24) print "2g";
+			if (b5)  print "5g";
+		}
+	'
+}
+
 find_phy() {
+	want="$1"
 	for p in /sys/class/ieee80211/phy*; do
 		[ -e "$p" ] || continue
 		phy=$(basename "$p")
-		info=$(iw phy "$phy" info 2>/dev/null)
-		case "$1" in
-		2g)
-			echo "$info" | grep -qE '24[0-9][0-9] MHz' && { echo "$phy"; return 0; }
-			;;
-		5g)
-			echo "$info" | grep -qE '5[0-9]{3} MHz' && { echo "$phy"; return 0; }
-			;;
-		esac
+		if band_of_phy "$phy" | grep -qx "$want"; then
+			echo "$phy"
+			return 0
+		fi
 	done
 	return 1
 }
@@ -72,6 +82,7 @@ cmd_init() {
 	done
 	ensure_mon 2g || echo "warn: 2.4G monitor create failed" >&2
 	ensure_mon 5g || echo "warn: 5G monitor create failed" >&2
+	iw reg set CN 2>/dev/null || true
 	# 2.4G: 默认 channel 1, HT20
 	set_chan 2g 1 HT20 2>/dev/null || true
 	# 5G: 优先 149/80，回退 36/80，再回退 36/20
@@ -100,9 +111,8 @@ cmd_status() {
 	for p in /sys/class/ieee80211/phy*; do
 		[ -e "$p" ] || continue
 		phy=$(basename "$p")
-		band="?"
-		iw phy "$phy" info | grep -qE '24[0-9][0-9] MHz' && band="2.4G"
-		iw phy "$phy" info | grep -qE '5[0-9]{3} MHz' && band="5G"
+		band=$(band_of_phy "$phy" | tr '\n' '/' | sed 's,/$,,')
+		[ -n "$band" ] || band="?"
 		echo "$phy ($band)"
 	done
 	echo
