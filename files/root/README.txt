@@ -1,7 +1,7 @@
 R1C 802.11 capture appliance (OpenWrt 24.10.8, ramips/mt7620)
 
-管理地址 : http://192.168.77.1  (DHCP 池 .100-.199, 无 LuCI/无 AP)
-SSH      : ssh root@192.168.77.1   (首次无密码，建议先执行 passwd)
+管理地址 : http://192.168.1.1  (DHCP 池 .100-.199, 无 LuCI/无 AP)
+SSH      : ssh root@192.168.1.1   (首次无密码，建议先执行 passwd)
 射频     : phy0 = MT7620 内置 2.4G (rt2800soc, mon0)
            phy1 = MT7612E 5G (mt76x2e, mon1)
 
@@ -17,9 +17,9 @@ capctl stream 2g 'type mgt'   输出 pcap 到 stdout，给 PC 端 SSH 管道
 
 PC 端（Windows cmd，不是 PowerShell；PowerShell 的管道会破坏二进制）
 --------------------------------------------------------------------
-ssh root@192.168.77.1 "capctl stream 2g" | "C:\Program Files\Wireshark\Wireshark.exe" -k -i -
+ssh root@192.168.1.1 "capctl stream 2g" | "C:\Program Files\Wireshark\Wireshark.exe" -k -i -
 
-或用 Wireshark 自带 SSH remote capture：主机 192.168.77.1 用户 root
+或用 Wireshark 自带 SSH remote capture：主机 192.168.1.1 用户 root
 抓包命令 tcpdump -i mon0 -s 0 -U -w -
 
 解密（PC 上 tshark）
