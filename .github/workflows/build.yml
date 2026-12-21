@@ -39,9 +39,10 @@ jobs:
       - name: Build image
         run: |
           cd "$IB"
+          mkdir -p tmp
           make image \
             PROFILE="xiaomi_miwifi-mini" \
-            PACKAGES="iw tcpdump rfkill kmod-rt2800-soc kmod-mt76x2 kmod-usb-storage kmod-fs-ext4 kmod-fs-vfat -wpad-basic-mbedtls -ppp -ppp-mod-pppoe -odhcp6c -odhcpd-ipv6only ${{ inputs.extra_packages }}" \
+            PACKAGES="iw tcpdump kmod-rt2800-soc kmod-mt76x2 kmod-usb-storage kmod-fs-ext4 kmod-fs-vfat -wpad-basic-mbedtls -ppp -ppp-mod-pppoe -odhcp6c -odhcpd-ipv6only ${{ inputs.extra_packages }}" \
             FILES="$GITHUB_WORKSPACE/files"
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp -v bin/targets/ramips/mt7620/*.bin "$GITHUB_WORKSPACE/out/"
