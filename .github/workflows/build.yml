@@ -1,0 +1,56 @@
+name: Build R1C capture firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_version:
+        description: 'OpenWrt release (e.g. 24.10.8)'
+        required: false
+        default: '24.10.8'
+      extra_packages:
+        description: 'Extra packages (space separated, optional)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential zstd xz-utils file gawk unzip wget rsync ca-certificates curl libncurses-dev
+
+      - name: Download ImageBuilder
+        run: |
+          V="${{ inputs.openwrt_version }}"
+          B="https://downloads.openwrt.org/releases/${V}/targets/ramips/mt7620"
+          F="openwrt-imagebuilder-${V}-ramips-mt7620.Linux-x86_64.tar.zst"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$F" "$B/$F"
+          curl -fsSL --retry 5 -o sha256sums "$B/sha256sums"
+          grep -F "$F" sha256sums | sha256sum -c -
+          tar --zstd -xf "$F"
+          echo "IB=openwrt-imagebuilder-${V}-ramips-mt7620.Linux-x86_64" >> "$GITHUB_ENV"
+          echo "ImageBuilder ready: $F"
+
+      - name: Build image
+        run: |
+          cd "$IB"
+          make image \
+            PROFILE="xiaomi_miwifi-mini" \
+            PACKAGES="iw tcpdump rfkill kmod-rt2800-soc kmod-mt76x2 kmod-usb-storage kmod-fs-ext4 kmod-fs-vfat -wpad-basic-mbedtls -ppp -ppp-mod-pppoe -odhcp6c -odhcpd-ipv6only ${{ inputs.extra_packages }}" \
+            FILES="$GITHUB_WORKSPACE/files"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp -v bin/targets/ramips/mt7620/*.bin "$GITHUB_WORKSPACE/out/"
+          ls -lh "$GITHUB_WORKSPACE/out/"
+          sha256sum "$GITHUB_WORKSPACE/out/"*.bin
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: r1c-capture-firmware
+          path: out/*
+          if-no-files-found: error

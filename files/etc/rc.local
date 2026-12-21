@@ -1,0 +1,4 @@
+#!/bin/sh
+# 开机把两颗射频切到 monitor（mon0=2.4G, mon1=5G）
+/usr/sbin/capctl init >/tmp/capctl-init.log 2>&1 &
+exit 0

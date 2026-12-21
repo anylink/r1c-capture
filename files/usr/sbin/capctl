@@ -1,0 +1,220 @@
+#!/bin/sh
+# capctl - 802.11 air-capture control for Xiaomi MiWiFi Mini (R1C)
+# OpenWrt 24.10.8 / ramips-mt7620 / 2.4G=rt2800soc 5G=mt76x2e
+
+MON24="mon0"
+MON5="mon1"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+mon_name() {
+	case "$1" in
+	2g|2.4g|24g) echo "$MON24" ;;
+	5g)          echo "$MON5" ;;
+	*)           return 1 ;;
+	esac
+}
+
+find_phy() {
+	for p in /sys/class/ieee80211/phy*; do
+		[ -e "$p" ] || continue
+		phy=$(basename "$p")
+		info=$(iw phy "$phy" info 2>/dev/null)
+		case "$1" in
+		2g)
+			echo "$info" | grep -qE '24[0-9][0-9] MHz' && { echo "$phy"; return 0; }
+			;;
+		5g)
+			echo "$info" | grep -qE '5[0-9]{3} MHz' && { echo "$phy"; return 0; }
+			;;
+		esac
+	done
+	return 1
+}
+
+ensure_mon() {
+	band="$1"
+	name=$(mon_name "$band") || return 1
+	phy=$(find_phy "$band") || return 1
+	if iw dev "$name" info >/dev/null 2>&1; then
+		return 0
+	fi
+	[ -d "/sys/class/net/$name" ] && iw dev "$name" del 2>/dev/null
+	iw phy "$phy" interface add "$name" type monitor flags fcsfail control otherbss 2>/dev/null \
+		|| iw phy "$phy" interface add "$name" type monitor flags fcsfail otherbss 2>/dev/null \
+		|| iw phy "$phy" interface add "$name" type monitor 2>/dev/null \
+		|| return 1
+	ip link set "$name" up || return 1
+	return 0
+}
+
+set_chan() {
+	band="$1"; ch="$2"; width="$3"
+	name=$(mon_name "$band") || die "band must be 2g or 5g"
+	[ -d "/sys/class/net/$name" ] || die "$name not found, run: capctl init"
+	if [ "$band" = "2g" ]; then
+		[ -z "$width" ] && width="HT20"
+	else
+		[ -z "$width" ] && width="80"
+	fi
+	iw dev "$name" set channel "$ch" "$width"
+}
+
+cmd_init() {
+	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null
+	i=0
+	while [ $i -lt 40 ]; do
+		phy24=$(find_phy 2g) || true
+		phy5=$(find_phy 5g) || true
+		[ -n "$phy24" ] && [ -n "$phy5" ] && break
+		sleep 0.5
+		i=$((i + 1))
+	done
+	ensure_mon 2g || echo "warn: 2.4G monitor create failed" >&2
+	ensure_mon 5g || echo "warn: 5G monitor create failed" >&2
+	# 2.4G: 默认 channel 1, HT20
+	set_chan 2g 1 HT20 2>/dev/null || true
+	# 5G: 优先 149/80，回退 36/80，再回退 36/20
+	set_chan 5g 149 80 2>/dev/null \
+		|| set_chan 5g 36 80 2>/dev/null \
+		|| set_chan 5g 36 20 2>/dev/null \
+		|| true
+	return 0
+}
+
+cmd_status() {
+	echo "== host =="
+	echo "uptime: $(cut -d' ' -f1 /proc/uptime)s"
+	free 2>/dev/null | sed -n '2p'
+	echo
+	echo "== monitor interfaces =="
+	for n in "$MON24" "$MON5"; do
+		if iw dev "$n" info >/dev/null 2>&1; then
+			echo "[$n] $(iw dev "$n" info | tr '\n' ' ' | sed 's/  */ /g')"
+		else
+			echo "[$n] (not present)"
+		fi
+	done
+	echo
+	echo "== phys =="
+	for p in /sys/class/ieee80211/phy*; do
+		[ -e "$p" ] || continue
+		phy=$(basename "$p")
+		band="?"
+		iw phy "$phy" info | grep -qE '24[0-9][0-9] MHz' && band="2.4G"
+		iw phy "$phy" info | grep -qE '5[0-9]{3} MHz' && band="5G"
+		echo "$phy ($band)"
+	done
+	echo
+	echo "== drivers =="
+	lsmod 2>/dev/null | grep -E '^(rt2800soc|mt76x2e|mt76|mac80211|cfg80211)' | awk '{printf "%s(%s) ", $1, $2}'
+	echo
+}
+
+cmd_diag() {
+	for p in /sys/class/ieee80211/phy*; do
+		[ -e "$p" ] || continue
+		phy=$(basename "$p")
+		echo "================ $phy ================"
+		iw phy "$phy" info | sed -n '/Supported interface modes/,/^$/p'
+		iw phy "$phy" info | grep -E 'Band [0-9]+:|interface combinations' | head -5
+		echo
+	done
+	echo "== monitor netdevs =="
+	for n in "$MON24" "$MON5"; do
+		if [ -d "/sys/class/net/$n" ]; then
+			echo "$n: type=$(cat /sys/class/net/$n/type 2>/dev/null) flags=$(cat /sys/class/net/$n/flags 2>/dev/null)"
+		else
+			echo "$n: missing"
+		fi
+	done
+}
+
+cmd_hop() {
+	band="$1"; list="$2"; dwell="${3:-250}"
+	name=$(mon_name "$band") || die "usage: capctl hop 2g|5g <list|all> [dwell_ms]"
+	[ -d "/sys/class/net/$name" ] || die "$name not found, run: capctl init"
+	[ -n "$list" ] || die "channel list required (e.g. 1,6,11 or all)"
+	if [ "$list" = "all" ]; then
+		if [ "$band" = "2g" ]; then
+			list="1 2 3 4 5 6 7 8 9 10 11 12 13"
+		else
+			list="36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 149 153 157 161 165"
+		fi
+	fi
+	# comma -> space
+	chans=$(echo "$list" | tr ',' ' ')
+	dwell_s=$(awk -v d="$dwell" 'BEGIN { printf "%.3f", d / 1000 }')
+	echo "hopping $name over: $chans (dwell ${dwell}ms, Ctrl-C to stop)"
+	trap 'echo; echo "hop stopped"; exit 0' INT TERM
+	while :; do
+		for c in $chans; do
+			iw dev "$name" set channel "$c" >/dev/null 2>&1 || true
+			sleep "$dwell_s" 2>/dev/null || sleep 1
+		done
+	done
+}
+
+cmd_stream() {
+	band="$1"; shift
+	name=$(mon_name "$band") || die "usage: capctl stream 2g|5g [tcpdump filter...]"
+	[ -d "/sys/class/net/$name" ] || die "$name not found, run: capctl init"
+	exec tcpdump -i "$name" -s 0 -U -w - "$@"
+}
+
+cmd_file() {
+	band="$1"; out="$2"; secs="$3"
+	shift 3 2>/dev/null || shift $#
+	name=$(mon_name "$band") || die "usage: capctl file 2g|5g <path> [seconds] [filter...]"
+	[ -d "/sys/class/net/$name" ] || die "$name not found, run: capctl init"
+	[ -n "$out" ] || die "output path required"
+	if [ -n "$secs" ] && [ "$secs" != "0" ]; then
+		if command -v timeout >/dev/null 2>&1; then
+			timeout "$secs" tcpdump -i "$name" -s 0 -U -w "$out" "$@"
+		else
+			tcpdump -i "$name" -s 0 -U -w "$out" "$@" &
+			pid=$!
+			sleep "$secs"
+			kill "$pid" 2>/dev/null
+			wait "$pid" 2>/dev/null
+		fi
+	else
+		tcpdump -i "$name" -s 0 -U -w "$out" "$@"
+	fi
+	echo "saved: $out ($(wc -c < "$out" 2>/dev/null || echo 0) bytes)"
+}
+
+usage() {
+	cat <<'EOF'
+capctl - R1C 802.11 air-capture control
+
+  capctl status                     射频/interface/channel 状态
+  capctl diag                       phy 能力（确认 monitor 是否支持）
+  capctl init                       建 mon0(2.4G) / mon1(5G)（开机自动调用）
+  capctl chan 2g|5g <ch> [width]    设信道（2.4G: HT20|HT40+；5G: 20|40|80）
+  capctl hop 2g|5g <list|all> [ms]  跳频接收（默认 250ms/信道）
+  capctl stream 2g|5g [filter...]   pcap 写 stdout（给 PC 端 SSH 管道）
+  capctl file 2g|5g <path> [sec] [filter...]
+                                    落盘抓包（/tmp 为内存，USB 挂 /mnt/sda1）
+
+示例:
+  capctl chan 2g 6
+  capctl chan 5g 149 80
+  capctl hop 2g 1,6,11 200
+  capctl stream 2g 'type mgt'
+EOF
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+init)          cmd_init ;;
+status)        cmd_status ;;
+diag)          cmd_diag ;;
+chan)          set_chan "$@" ;;
+hop)           cmd_hop "$@" ;;
+stream)        cmd_stream "$@" ;;
+file)          cmd_file "$@" ;;
+""|-h|--help|help) usage ;;
+*)             usage; exit 1 ;;
+esac
