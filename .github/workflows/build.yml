@@ -33,12 +33,12 @@ jobs:
           curl -fsSL --retry 5 -o sha256sums "$B/sha256sums"
           grep -F "$F" sha256sums | sha256sum -c -
           tar --zstd -xf "$F"
-          echo "IB=openwrt-imagebuilder-${V}-ramips-mt7620.Linux-x86_64" >> "$GITHUB_ENV"
+          echo "IB_DIR=openwrt-imagebuilder-${V}-ramips-mt7620.Linux-x86_64" >> "$GITHUB_ENV"
           echo "ImageBuilder ready: $F"
 
       - name: Build image
         run: |
-          cd "$IB"
+          cd "$IB_DIR"
           mkdir -p tmp
           make image \
             PROFILE="xiaomi_miwifi-mini" \
